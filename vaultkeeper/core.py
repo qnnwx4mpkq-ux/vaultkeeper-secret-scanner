@@ -199,6 +199,44 @@ def scan_path(
     return findings
 
 
+# ---- Allowlist (suppress known / accepted findings) ----------------------
+
+import hashlib
+
+
+def finding_fingerprint(finding: "Finding") -> str:
+    """Stable short fingerprint for a finding, independent of file-system paths.
+
+    The fingerprint is derived from the finding's code, message, line and the
+    *masked* excerpt, so it stays stable across machines and does not encode
+    the secret itself. This lets teams commit an allowlist of accepted findings
+    (e.g. test fixtures) without leaking the credential.
+    """
+    raw = f"{finding.code}|{finding.message}|{finding.line}|{finding.masked_excerpt()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def load_allowlist(path: Path) -> set[str]:
+    """Read a newline-separated list of fingerprints (# comments allowed)."""
+    if not path.exists():
+        return set()
+    return {
+        line.strip()
+        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+
+
+def filter_allowlist(
+    findings: List[Finding], allowlist: set[str]
+) -> tuple[List[Finding], int]:
+    """Return (remaining findings, number suppressed)."""
+    if not allowlist:
+        return findings, 0
+    kept = [f for f in findings if finding_fingerprint(f) not in allowlist]
+    return kept, len(findings) - len(kept)
+
+
 # ---- Reporting -----------------------------------------------------------
 
 _SEVERITY_ORDER = {SEVERITY_CRITICAL: 0, SEVERITY_HIGH: 1, SEVERITY_MEDIUM: 2}
