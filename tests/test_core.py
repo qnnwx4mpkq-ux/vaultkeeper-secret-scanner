@@ -2,7 +2,10 @@ import json
 
 from vaultkeeper.cli import main
 from vaultkeeper.core import (
+    filter_allowlist,
+    finding_fingerprint,
     is_placeholder,
+    load_allowlist,
     render_json,
     render_text,
     scan_text,
@@ -85,3 +88,32 @@ def test_cli_fail_on_found_exit_code(tmp_path):
 
 def test_cli_missing_path_exit_code(tmp_path):
     assert main(["scan", str(tmp_path / "nope")]) == 2
+
+
+def test_fingerprint_is_stable_and_does_not_leak_secret():
+    findings = scan_text("aws = AKIAIOSFODNN7EXAMPLE\n", "cfg.py")
+    fp = finding_fingerprint(findings[0])
+    assert len(fp) == 16
+    assert fp == finding_fingerprint(findings[0])  # deterministic
+    assert "AKIA" not in fp  # secret never encoded in fingerprint
+
+
+def test_filter_allowlist_suppresses_matching_finding(tmp_path):
+    findings = scan_text("aws = AKIAIOSFODNN7EXAMPLE\n", "cfg.py")
+    fps = {finding_fingerprint(f) for f in findings}
+    allow = tmp_path / "allowlist.txt"
+    allow.write_text("# accepted test fixture\n" + "\n".join(fps) + "\n", encoding="utf-8")
+    kept, suppressed = filter_allowlist(findings, load_allowlist(allow))
+    assert kept == []
+    assert suppressed == len(findings)
+
+
+def test_cli_allowlist_suppresses_and_print_fingerprints(tmp_path):
+    f = tmp_path / "leak.py"
+    text = "key = AKIAIOSFODNN7EXAMPLE\n"
+    f.write_text(text, encoding="utf-8")
+    fps = {finding_fingerprint(x) for x in scan_text(text, str(f))}
+    allow = tmp_path / "allow.txt"
+    allow.write_text("\n".join(fps) + "\n", encoding="utf-8")
+    # suppressed -> no findings -> exit 0 even with --fail-on-found
+    assert main(["scan", str(f), "--allowlist", str(allow), "--fail-on-found"]) == 0

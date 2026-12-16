@@ -8,12 +8,14 @@ from typing import List, Optional
 
 from .core import (
     Finding,
+    filter_allowlist,
+    load_allowlist,
     render_json,
     render_text,
     scan_path,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -35,6 +37,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="entropy threshold for the heuristic detector (default: 3.5)",
     )
     scan.add_argument(
+        "--allowlist", type=Path, default=None,
+        help="file of accepted finding fingerprints to suppress (one per line)",
+    )
+    scan.add_argument(
+        "--print-fingerprints", action="store_true",
+        help="print each finding's fingerprint (to build an allowlist)",
+    )
+    scan.add_argument(
         "--fail-on-found", action="store_true",
         help="exit 1 if any finding is present (for CI gating)",
     )
@@ -54,7 +64,18 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(f"error: path not found: {args.path}", file=sys.stderr)
             return 2
         findings = scan_path(args.path, min_entropy=args.min_entropy)
-        print(_render(findings, args.format))
+        if args.allowlist:
+            if not args.allowlist.exists():
+                print(f"error: allowlist not found: {args.allowlist}", file=sys.stderr)
+                return 2
+            findings, _suppressed = filter_allowlist(findings, load_allowlist(args.allowlist))
+        if args.print_fingerprints:
+            from .core import finding_fingerprint
+
+            for f in findings:
+                print(f"{finding_fingerprint(f)}  {f.code}  {f.path}:{f.line}")
+        else:
+            print(_render(findings, args.format))
         if args.fail_on_found and findings:
             return 1
         return 0
